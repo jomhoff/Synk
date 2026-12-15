@@ -229,3 +229,10 @@ head -n 3 synk_output/compleasm/*/*/full_table_busco_format.tsv
 ```
 
 If plotting fails with `Rscript was not found on PATH`, either install/load R or rerun without `--plot`.
+
+## Panel mode
+
+`--panel_manifest` uses existing marker tables and only requires Python and
+Matplotlib (including its NumPy dependency). It does not invoke Compleasm or
+RIdeogram. Install the repository, not `synk.py` alone: the shared parser and
+plotting implementation are in `synk_panel.py`.

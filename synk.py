@@ -295,69 +295,21 @@ def augment_karyotype(karyo_file, color_map, fill_all=None, size=None, color=Non
 
 # === BUSCO MERGE ===
 def merge_busco(busco1_path, busco2_path, output_path):
+    # Share the panel's strict parser: duplicated hits must never overwrite
+    # one another or generate many-to-many synteny links.
+    from synk_panel import load_anchors
     try:
-        def resolve_columns(fieldnames, path):
-            normalized = {name.strip().lower(): name for name in fieldnames or []}
-            aliases = {
-                "busco_id": ["# busco id", "busco id", "busco_id", "#busco id"],
-                "status": ["status"],
-                "sequence": ["contig", "sequence", "scaffold"],
-                "start": ["gene start", "start"],
-                "end": ["gene end", "end"],
-            }
-            resolved = {}
-            missing = []
-            for key, names in aliases.items():
-                match = next((normalized[name] for name in names if name in normalized), None)
-                if match:
-                    resolved[key] = match
-                else:
-                    missing.append(names[0])
-            if missing:
-                fail(
-                    f"{path} is not a compatible BUSCO-format full table. "
-                    f"Missing columns: {', '.join(missing)}"
-                )
-            return resolved
-
-        def read_busco(path, label):
-            data = {}
-            with open(path) as f:
-                reader = csv.DictReader(f, delimiter="\t")
-                columns = resolve_columns(reader.fieldnames, path)
-                for row in reader:
-                    if row.get(columns["status"], "").strip() != "Complete":
-                        continue
-                    bid = row[columns["busco_id"]].strip().lower()
-                    data.setdefault(bid, {})[label] = row
-            return data, columns
-
-        log(f"Using BUSCO table for species 1: {busco1_path}", icon="\U0001F9EC")
-        log(f"Using BUSCO table for species 2: {busco2_path}", icon="\U0001F9EC")
-        b1, columns1 = read_busco(busco1_path, "1")
-        b2, columns2 = read_busco(busco2_path, "2")
-        shared = [bid for bid in b1 if bid in b2]
-        print(f"🧬 Shared complete BUSCOs: {len(shared)}")
-
+        first, _ = load_anchors(busco1_path)
+        second, _ = load_anchors(busco2_path)
+        shared = sorted(set(first) & set(second))
         with open(output_path, "w") as out:
             out.write("Species_1\tStart_1\tEnd_1\tSpecies_2\tStart_2\tEnd_2\tfill\n")
-            for bid in shared:
-                try:
-                    row1 = b1[bid]["1"]
-                    row2 = b2[bid]["2"]
-                    chr1 = row1.get(columns1["sequence"])
-                    chr2 = row2.get(columns2["sequence"])
-                    start1 = int(float(row1[columns1["start"]]))
-                    end1 = int(float(row1[columns1["end"]]))
-                    start2 = int(float(row2[columns2["start"]]))
-                    end2 = int(float(row2[columns2["end"]]))
-                    if not chr1 or not chr2:
-                        continue
-                    out.write(f"{chr1}\t{start1}\t{end1}\t{chr2}\t{start2}\t{end2}\tplaceholder\n")
-                except Exception as e:
-                    log(f"Skipping BUSCO {bid}: {e}", icon="\u26A0")
-    except Exception as e:
-        fail(f"Failed to merge BUSCO files: {e}")
+            for gene in shared:
+                a, b = first[gene], second[gene]
+                out.write(f"{a.sequence}\t{a.start}\t{a.end}\t{b.sequence}\t{b.start}\t{b.end}\tplaceholder\n")
+        log(f"Shared unique complete BUSCOs: {len(shared)}")
+    except (OSError, ValueError) as error:
+        fail(f"Failed to merge BUSCO files: {error}")
 
 
 def apply_chr_replacements(synteny_file, rep1_path, rep2_path):
@@ -639,6 +591,14 @@ def build_parser():
         description="Synk synteny plotting from compleasm/BUSCO outputs, with optional one-shot compleasm wrapper mode."
     )
 
+    panel = parser.add_argument_group("multi-assembly panel inputs")
+    panel.add_argument("--panel_manifest", help="JSON manifest of existing FASTA and BUSCO/Compleasm results")
+    panel.add_argument("--panel_reference", help="Reference assembly name from the JSON manifest")
+    panel.add_argument("--panel_min_scaffold", type=int, default=100000,
+                       help="Minimum plotted query scaffold length; all shared anchors are still exported")
+    panel.add_argument("--panel_max_scaffolds", type=int, default=200,
+                       help="Maximum plotted scaffolds per assembly, selected by length")
+
     legacy = parser.add_argument_group("pairwise Synk inputs")
     legacy.add_argument("--karyotype1")
     legacy.add_argument("--karyotype2")
@@ -755,7 +715,21 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
 
-    if is_wrapper_mode(args):
+    if args.panel_manifest:
+        if not args.panel_reference:
+            parser.error("--panel_reference is required with --panel_manifest")
+        if is_wrapper_mode(args) or any(getattr(args, k) for k in ("karyotype1", "karyotype2", "busco1", "busco2", "rep1", "rep2")):
+            parser.error("Panel mode cannot be combined with wrapper or pairwise inputs")
+        from synk_panel import run_panel
+        try:
+            result = run_panel(args.panel_manifest, args.panel_reference, args.outdir,
+                               args.panel_min_scaffold, args.panel_max_scaffolds)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        log(f"Panel complete: {len(result['assemblies'])} assemblies; open {args.outdir}/index.html")
+    elif args.panel_reference:
+        parser.error("--panel_reference requires --panel_manifest")
+    elif is_wrapper_mode(args):
         outputs = run_wrapper(args)
         succeed("Wrapper pipeline complete! Final synteny files:\n" + "\n".join(outputs))
     else:

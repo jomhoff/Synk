@@ -146,3 +146,114 @@ This is the result (with labels edited slightly in illustrator)
 If you use Synk in your work, please cite: 
 
 Hoffman, J.J., Burbrink, F.T., Pyron, R.A., Raxworthy, C.J., 2025. Telomere-to-telomere reference genome of the common five-lined skink, Plestiodon fasciatus (Squamata: Scincidae). https://doi.org/10.1101/2025.07.03.663019
+
+## Multi-assembly panel from existing Compleasm results
+
+Panel mode reuses marker tables and FASTAs to compare all assemblies against
+one coordinate reference. It exports an overview, individual dot plots, a
+multipage PDF, a searchable HTML index, all-pair marker-overlap metrics, and
+original-coordinate anchor files. It requires Matplotlib, but does not require
+R/RIdeogram or rerunning Compleasm. Keep `synk.py` and `synk_panel.py` together.
+
+```bash
+python synk.py \
+  --panel_manifest assemblies.json \
+  --panel_reference reference \
+  --panel_min_scaffold 100000 \
+  --panel_max_scaffolds 200 \
+  --outdir panel
+```
+
+Minimal `assemblies.json` (relative paths resolve against the manifest folder):
+
+```json
+{
+  "title": "Synk | Assembly comparison",
+  "assemblies": [
+    {
+      "name": "reference",
+      "display_name": "Reference assembly",
+      "fasta": "reference.fa",
+      "busco": "reference/aves_odb12/full_table_busco_format.tsv",
+      "lineage": "aves_odb12",
+      "coordinates": "zero-based-half-open"
+    },
+    {
+      "name": "query",
+      "display_name": "Query assembly",
+      "fasta": "query.fa",
+      "busco": "query/aves_odb12/full_table_busco_format.tsv",
+      "lineage": "aves_odb12",
+      "coordinates": "zero-based-half-open",
+      "complete_busco_percent": 98.5,
+      "qc_flags": ["Scaffold orientations need validation"]
+    }
+  ]
+}
+```
+
+Optional manifest fields:
+
+- `reference_sequences`: ordered reference sequence IDs to display (for example,
+  assembled chromosomes only). Missing/duplicate IDs fail validation.
+- `reference_labels`: sequence-ID-to-display-label mapping.
+- `reference_axis_label`: axis caption for the overview.
+- `pending_species`: taxa that are not yet available.
+- Per assembly: `species`, `role`, `complete_busco_percent`, and `qc_flags`.
+  Reported completeness is supplied provenance, not recalculated from the
+  single-copy marker count.
+
+### Interpretation and safeguards
+
+Both raw Compleasm `Gene/Single` tables and BUSCO-format `Busco id/Complete`
+tables are supported, including leading comment metadata. Every retained
+marker must have exactly one complete hit. Duplicated or otherwise nonunique
+markers are excluded instead of silently keeping the last hit. This parser is
+also used by the existing pairwise workflow.
+
+Compleasm's table coordinates originate from miniprot PAF and are treated as
+**zero-based half-open**. For native BUSCO tables using one-based closed
+coordinates, set `coordinates` to `one-based-closed`; starts are converted to
+zero-based. Do not guess conventions from the smallest observed coordinate.
+Coordinates are validated against the assembly's sequence lengths. FASTA
+indexes are reused when available. Assemblies must use the same explicitly
+specified marker lineage/release.
+
+Plots select scaffolds by length before reference-informed ordering. The
+length threshold and scaffold cap apply to figures only; original coordinates
+for **all shared anchors on the selected reference sequences** are exported.
+Grey points identify scaffolds with fewer than three shared markers, where
+within-scaffold marker order cannot be assessed reliably.
+
+Scaffolds are ordered by their dominant reference chromosome and marker
+position, and may be reversed as a whole for display. Each layout records that
+choice. These are not chromosome assignments or validated inversions.
+
+The index reports how much sequence and how many markers are actually shown.
+Fragmented assemblies can have very little plotted sequence. Missing markers
+and blank regions are **unknown**, not demonstrated deletions. A scaffold with
+markers from multiple reference chromosomes can indicate a rearrangement,
+misassembly, or sparse/ambiguous anchoring; independent validation is required.
+The all-pair Jaccard heatmap measures marker availability, not nucleotide
+identity, conserved genome fraction, or evolutionary distance.
+
+Panel mode does **not** run Cactus or infer a phylogeny and requires no guide
+tree. It does not replace whole-genome alignment or breakpoint validation.
+
+### Outputs
+
+- `index.html`: searchable assembly/QC table and links to figures.
+- `assembly_synteny_overview.png/.pdf`: every assembly versus the reference.
+- `pairwise_synteny.pdf`: a detailed page for each assembly.
+- `pairwise/<name>.png/.svg`: individual dot plots.
+- `pairwise/<name>.anchors.jsonl`: all shared marker positions, strands, and IDs.
+- `pairwise/<name>.scaffold_layout.json`: explicitly recorded display transforms.
+- `marker_overlap.png/.pdf`: marker-availability Jaccard matrix.
+- `panel_summary.json`: counts, filter losses, all-pair overlaps, and QC flags.
+- `manifest.used.json`: resolved input paths and supplied provenance.
+
+Tests:
+
+```bash
+python -m unittest discover -s tests -v
+```
