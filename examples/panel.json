@@ -1,0 +1,21 @@
+{
+  "title": "Synk | Assembly synteny",
+  "assemblies": [
+    {
+      "name": "reference",
+      "display_name": "Reference",
+      "fasta": "reference.fa",
+      "busco": "reference_full_table.tsv",
+      "lineage": "aves_odb12",
+      "coordinates": "zero-based-half-open"
+    },
+    {
+      "name": "query",
+      "display_name": "Comparison assembly",
+      "fasta": "query.fa",
+      "busco": "query_full_table.tsv",
+      "lineage": "aves_odb12",
+      "coordinates": "zero-based-half-open"
+    }
+  ]
+}
